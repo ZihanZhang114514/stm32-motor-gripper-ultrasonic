@@ -1,0 +1,33 @@
+#include "func_var_define.h"
+/*抓夹从松开到抓紧的函数*/
+void Grip_grip_grip()
+{
+	//	//读取ccr寄存器值，判断是否需要抓紧，如果需要抓紧，则将舵机从松开位置转到抓紧位置
+	if (TIM4->CCR4 == grip_CCR)
+	{
+		return;
+	}
+
+	/* 以“当前 CCR 值”作为起点：以前写死从 release_CCR 开始，
+	   所以连续按同一个键时舵机会先冲到另一边再走回来 */
+	uint16_t now_CCR = (uint16_t)__HAL_TIM_GET_COMPARE(grip_tim_pin, TIM_CHANNEL_4);
+
+	if (now_CCR < grip_CCR) // 脉宽需要变大，正向走
+	{
+		for (uint16_t i = now_CCR; i < grip_CCR; i+=grip_crr_step)
+		{
+			__HAL_TIM_SET_COMPARE(grip_tim_pin, TIM_CHANNEL_4, i);
+			HAL_Delay(grip_delay);
+		}
+	}
+	else // 脉宽需要变小，反向走
+	{
+		for (uint16_t i = now_CCR; i > grip_CCR; i-=grip_crr_step)
+		{
+			__HAL_TIM_SET_COMPARE(grip_tim_pin, TIM_CHANNEL_4, i);
+			HAL_Delay(grip_delay);
+		}
+	}
+
+	__HAL_TIM_SET_COMPARE(grip_tim_pin, TIM_CHANNEL_4, grip_CCR); // 补偿最后一格，精确落到目标角度
+}

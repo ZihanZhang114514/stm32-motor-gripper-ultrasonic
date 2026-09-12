@@ -1,0 +1,30 @@
+# ============================================================
+#  Keil MDK-ARM 编译中间文件 / 构建产物（不纳入版本管理）
+# ============================================================
+
+# 编译输出目录（.o / .d / .crf / .axf / .map / .htm / .lnp / .sct 等都在这里面）
+MDK-ARM/JGB37_520_test/
+
+# 目标文件、依赖、列表、链接脚本、映射表
+*.o
+*.d
+*.crf
+*.dep
+*.lnp
+*.sct
+*.map
+*.lst
+*.iex
+
+# 可执行 / 烧录镜像
+*.axf
+*.hex
+*.bin
+
+# 编译日志
+*.build_log.htm
+build*.log
+
+# 工具产生的日志与锁文件
+MDK-ARM/.vscode/uv4.log.lock
+MDK-ARM/.vscode/keil-assistant.log
