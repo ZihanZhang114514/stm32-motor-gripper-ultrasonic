@@ -34,6 +34,17 @@
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
 /* AIN1 / AIN2 已定义在 func_var_define.h 中，此处不再重复定义，避免宏重定义警告 */
+
+/* ===================== 功能开关 =====================
+ * 是否通过串口发送超声波最近一次测得的距离
+ *
+ *   1 = 开启(默认)：距离小于阈值时，除了启动电机，还会把距离打印到 USART1
+ *   0 = 关闭      ：只测距 + 控制电机，不向串口发送任何测试数据
+ *
+ * 开启时串口助手波特率请设为 115200，输出格式如：dis=52mm
+ * 以后想临时关掉这个调试输出，只改下面这一个数字即可。
+ * ====================================================*/
+#define US_DIST_SERIAL_ENABLE 0
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -78,6 +89,45 @@ static void MX_TIM4_Init(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+
+#if US_DIST_SERIAL_ENABLE /* 以下两个发送函数只在需要串口打印距离时编译 */
+
+/**
+ * @brief  发送一个字节(直接写寄存器，不占用 HAL 的 huart->Lock)
+ * @note   为什么不直接用 HAL_UART_Transmit()：
+ *         它是阻塞发送，从进入到返回全程持有 huart->Lock。一旦在这段时间内
+ *         串口有数据到达，接收中断回调里的 HAL_UART_Receive_IT() 会因为
+ *         __HAL_LOCK 抢不到锁而直接 return HAL_BUSY，导致 RXNE 中断再也不被打开。
+ *         表现就是“还能发，但发什么命令都没反应”。
+ *         绕开 HAL 的锁之后，收发就不会再互相卡死。
+ */
+static void uart_put_byte(uint8_t b)
+{
+  uint32_t guard = 0x00100000U; /* 防止 UART 异常时死等 */
+
+  while (((huart1.Instance->SR & USART_SR_TXE) == 0U) && (--guard != 0U))
+  {
+  }
+  huart1.Instance->DR = (uint16_t)b;
+}
+
+/**
+ * @brief  发送一段数据(发完等 TC，保证最后一字节真正发出)
+ */
+static void uart_write(const char *s, uint16_t len)
+{
+  uint32_t guard = 0x00100000U;
+
+  for (uint16_t i = 0U; i < len; i++)
+  {
+    uart_put_byte((uint8_t)s[i]);
+  }
+  while (((huart1.Instance->SR & USART_SR_TC) == 0U) && (--guard != 0U))
+  {
+  }
+}
+
+#endif /* US_DIST_SERIAL_ENABLE */
 
 /* USER CODE END 0 */
 
@@ -140,12 +190,14 @@ int main(void)
       HAL_GPIO_WritePin(GPIOB, AIN1, GPIO_PIN_RESET);
       HAL_GPIO_WritePin(GPIOB, AIN2, GPIO_PIN_SET);
       __HAL_TIM_SET_COMPARE(tim_pin, TIM_CHANNEL_1, PWM_High); // 设置PWM高电平时间
+#if US_DIST_SERIAL_ENABLE                                      /* 关闭时这里整段不编译，串口不发送任何测试数据 */
       /* 以 ASCII 文本发送距离，串口助手才能看到可读数字。
          原来发送的是原始二进制字节 (uint8_t)d，例如 50mm 会发 0x32，
          在文本模式下就显示成一堆控制字符/乱码。 */
       char msg[24];
       int len = sprintf(msg, "dis=%dmm\r\n", (int)d);
-      HAL_UART_Transmit(huart_pin, (uint8_t *)msg, (uint16_t)len, 100);
+      uart_write(msg, (uint16_t)len); /* 不占 HAL 锁的发送，避免阻塞串口接收 */
+#endif                                /* US_DIST_SERIAL_ENABLE */
     }
 
     /* 串口中断只负责收数据并置标志，真正的动作（尤其含 HAL_Delay 的舵机动作）
