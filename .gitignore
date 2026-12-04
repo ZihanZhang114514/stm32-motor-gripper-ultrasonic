@@ -30,3 +30,6 @@ build*.log
 # 工具产生的日志与锁文件
 MDK-ARM/.vscode/uv4.log.lock
 MDK-ARM/.vscode/keil-assistant.log
+
+# Nested local copy of this project
+/Main_program/
