@@ -21,9 +21,9 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-#include <stdio.h>           /* sprintf: 把距离转成可读文本再发送 */
-#include "func_var_define.h" /* RDC() / Grip_*() 原型及全局变量 extern 声明 */
-#include "UltraSound.h"      /* 超声波库(非阻塞): 循环里调用 UltraSound_get_dis(trig引脚, trig组, echo引脚, echo组) 拿 mm 距离 */
+#include <stdio.h>           /* sprintf: Convert distance into readable text before sending */
+#include "func_var_define.h" /* RDC() / Grip_*() Prototypes and global variables extern statement */
+#include "UltraSound.h"      /* Ultrasound library(non-blocking): call in loop UltraSound_get_dis(trigpin, trigGroup, echopin, echoGroup) take mm distance */
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -33,16 +33,16 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-/* AIN1 / AIN2 已定义在 func_var_define.h 中，此处不再重复定义，避免宏重定义警告 */
+/* AIN1 / AIN2 has been defined in func_var_define.h , the definition will not be repeated here to avoid macro redefinition warnings. */
 
-/* ===================== 功能开关 =====================
- * 是否通过串口发送超声波最近一次测得的距离
+/* ===================== Function switch =====================
+ * Whether to send the latest ultrasonic distance measured through the serial port
  *
- *   1 = 开启(默认)：距离小于阈值时，除了启动电机，还会把距离打印到 USART1
- *   0 = 关闭      ：只测距 + 控制电机，不向串口发送任何测试数据
+ *   1 = turn on(default)：When the distance is less than the threshold, in addition to starting the motor, the distance will also be printed to USART1
+ *   0 = Off: only range measurement + Control the motor without sending any test data to the serial port
  *
- * 开启时串口助手波特率请设为 115200，输出格式如：dis=52mm
- * 以后想临时关掉这个调试输出，只改下面这一个数字即可。
+ * When opening the serial port assistant, please set the baud rate to 115200，The output format is as follows:dis=52mm
+ * If you want to temporarily turn off this debugging output in the future, just change the following number.
  * ====================================================*/
 #define US_DIST_SERIAL_ENABLE 1
 /* USER CODE END PD */
@@ -60,54 +60,54 @@ TIM_HandleTypeDef htim4;
 UART_HandleTypeDef huart1;
 
 /* USER CODE BEGIN PV */
-/* 全局变量的“定义”只放在这里，其他文件通过 func_var_define.h 的 extern 声明访问 */
-// 直流电机速度控制
-uint16_t PWM_High = 60; // 高速时PWM CRR寄存器值
-uint16_t PWM_Low = 10;  // 低速时PWM CRR寄存器值
+/* global variable“definition”Just put it here, other files go through func_var_define.h of extern claim access */
+// DC motor speed control
+uint16_t PWM_High = 60; // at high speedPWM CRRRegister value
+uint16_t PWM_Low = 10;  // at low speedPWM CRRRegister value
 
-uint8_t rx_buffer; // 串口接收缓冲区
-// 句柄指针
-UART_HandleTypeDef *huart_pin;         // 指向 huart1，供其他文件使用
-TIM_HandleTypeDef *motor_tim_pin;      // 指向 htim2，供其他文件使用
-TIM_HandleTypeDef *grip_tim_pin;       // 指向tim4
-TIM_HandleTypeDef *arm_tim_pin;        // 指向tim1
-TIM_HandleTypeDef *dump_track_tim_pin; // 指向tim4
-// 抓夹控制变量（270du）
-uint16_t grip_CCR = 25;    // 抓夹抓紧的角度(30)对应的CCR值
-uint16_t release_CCR = 75; // 抓夹松开的角度(135)对应的CCR值
-// 机械臂控制变量
-uint16_t arm_flip_CCR = 100; // 机械臂翻过去的角度(270)
-uint16_t arm_reset_CCR = 25; // 机械臂复位的角度(0)
-// 翻斗控制变量(待定)
-uint16_t dump_track_flip_CCR = 31;  // 翻斗翻过去的角度(15)
-uint16_t dump_track_reset_CCR = 81; // 翻斗复位的角度(150)
+uint8_t rx_buffer; // Serial port receive buffer
+// handle pointer
+UART_HandleTypeDef *huart_pin;         // point to huart1，for use by other files
+TIM_HandleTypeDef *motor_tim_pin;      // point to htim2，for use by other files
+TIM_HandleTypeDef *grip_tim_pin;       // point totim4
+TIM_HandleTypeDef *arm_tim_pin;        // point totim1
+TIM_HandleTypeDef *dump_track_tim_pin; // point totim4
+// Gripper control variable (270du）
+uint16_t grip_CCR = 25;    // The angle of gripping clamp(30)CorrespondingCCRvalue
+uint16_t release_CCR = 75; // The angle at which the gripper is released(135)CorrespondingCCRvalue
+// Robot control variables
+uint16_t arm_flip_CCR = 100; // The angle at which the robotic arm turns over(270)
+uint16_t arm_reset_CCR = 25; // Robotic arm reset angle(0)
+// Tipper control variables(To be determined)
+uint16_t dump_track_flip_CCR = 31;  // The angle at which the tipping bucket turns over(15)
+uint16_t dump_track_reset_CCR = 81; // Tip bucket reset angle(150)
 
-// 各电机控制引脚
-uint16_t front_A01 = front_A01_Pin; // 前轮控制板A01引脚
-uint16_t front_A02 = front_A02_Pin; // 前轮控制板A02引脚
-uint16_t front_B01 = front_B01_Pin; // 前轮控制板B01引脚
-uint16_t front_B02 = front_B02_Pin; // 前轮控制板B02引脚
-uint16_t back_A01 = back_A01_Pin;   // 后轮控制板A01引脚
-uint16_t back_A02 = back_A02_Pin;   // 后轮控制板A02引脚
-uint16_t back_B01 = back_B01_Pin;   // 后轮控制板B01引脚
-uint16_t back_B02 = back_B02_Pin;   // 后轮控制板B02引脚
-uint16_t stby = STBY_Pin;           // 电机控制板STBY引脚
+// Each motor control pin
+uint16_t front_A01 = front_A01_Pin; // front wheel control panelA01pin
+uint16_t front_A02 = front_A02_Pin; // front wheel control panelA02pin
+uint16_t front_B01 = front_B01_Pin; // front wheel control panelB01pin
+uint16_t front_B02 = front_B02_Pin; // front wheel control panelB02pin
+uint16_t back_A01 = back_A01_Pin;   // rear wheel control panelA01pin
+uint16_t back_A02 = back_A02_Pin;   // rear wheel control panelA02pin
+uint16_t back_B01 = back_B01_Pin;   // rear wheel control panelB01pin
+uint16_t back_B02 = back_B02_Pin;   // rear wheel control panelB02pin
+uint16_t stby = STBY_Pin;           // Motor control boardSTBYpin
 
-volatile uint8_t cmd_ready = 0; // 串口命令到达标志：中断里置1，主循环里处理
+volatile uint8_t cmd_ready = 0; // Serial port command arrival flag: set in interrupt1，Processed in the main loop
 
-// uint16_t grip_CCR = 75;         // 设置抓紧时的CCR寄存器值
-// uint16_t release_CCR = 125;     // 设置松开时的CCR寄存器值
+// uint16_t grip_CCR = 75;         // Set the time of grabbingCCRRegister value
+// uint16_t release_CCR = 125;     // Set when releasedCCRRegister value
 
-// main.c私有变量
-uint16_t shortest_d = 100; // 避障所允许的最小距离
-// 平滑函数配置
+// main.cprivate variable
+uint16_t shortest_d = 100; // Minimum distance allowed for obstacle avoidance
+// Smoothing function configuration
 uint16_t grip_delay = 10;
 uint16_t grip_crr_step = 1;
 uint16_t arm_flip_delay = 40;
 uint16_t arm_flip_crr_step = 1;
 uint16_t arm_reset_delay = 30;
 uint16_t arm_reset_crr_step = 1;
-// 手动自动切换变量
+// Manually switch variables
 uint8_t if_auto = 0;
 /* USER CODE END PV */
 
@@ -125,20 +125,20 @@ static void MX_TIM1_Init(void);
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
 
-#if US_DIST_SERIAL_ENABLE /* 以下两个发送函数只在需要串口打印距离时编译 */
+#if US_DIST_SERIAL_ENABLE /* The following two sending functions are only compiled when serial port printing distance is required. */
 
 /**
- * @brief  发送一个字节(直接写寄存器，不占用 HAL 的 huart->Lock)
- * @note   为什么不直接用 HAL_UART_Transmit()：
- *         它是阻塞发送，从进入到返回全程持有 huart->Lock。一旦在这段时间内
- *         串口有数据到达，接收中断回调里的 HAL_UART_Receive_IT() 会因为
- *         __HAL_LOCK 抢不到锁而直接 return HAL_BUSY，导致 RXNE 中断再也不被打开。
- *         表现就是“还能发，但发什么命令都没反应”。
- *         绕开 HAL 的锁之后，收发就不会再互相卡死。
+ * @brief  Send a byte(Write the register directly and do not occupy it HAL of huart->Lock)
+ * @note   Why not use it directly HAL_UART_Transmit()：
+ *         It is a blocking send and is held throughout the process from entry to return. huart->Lock。Once within this period
+ *         Data has arrived at the serial port, and the receiving interrupt callback HAL_UART_Receive_IT() will be because
+ *         __HAL_LOCK Can't grab the lock but directly return HAL_BUSY，lead to RXNE The interrupt is never turned on again.
+ *         Performance is“I can still send it, but no response comes from any commands I send.”。
+ *         bypass HAL After locking, the sender and receiver will no longer get stuck with each other.
  */
 static void uart_put_byte(uint8_t b)
 {
-  uint32_t guard = 0x00100000U; /* 防止 UART 异常时死等 */
+  uint32_t guard = 0x00100000U; /* prevent UART Wait for death when abnormality occurs */
 
   while (((huart1.Instance->SR & USART_SR_TXE) == 0U) && (--guard != 0U))
   {
@@ -147,7 +147,7 @@ static void uart_put_byte(uint8_t b)
 }
 
 /**
- * @brief  发送一段数据(发完等 TC，保证最后一字节真正发出)
+ * @brief  Send a piece of data(Wait until delivery TC，Ensure that the last byte is actually sent)
  */
 static void uart_write(const char *s, uint16_t len)
 {
@@ -165,9 +165,9 @@ static void uart_write(const char *s, uint16_t len)
 #endif /* US_DIST_SERIAL_ENABLE */
 
 /**
- * @brief  供避障模块调试打印: 把一段文本发到 USART1(调试关闭时为空操作)
- * @note   放在这里是为了复用上面 uart_write() 的"绕开 HAL 锁"逻辑。
- *         声明在 func_var_define.h, 由 Ultrasound_obstacle_avoidance.c 调用。
+ * @brief  For debugging and printing of obstacle avoidance module: Send a text to USART1(No operation when debugging is turned off)
+ * @note   Put it here for reuse uart_write() of"bypass HAL Lock"logic.
+ *         stated in func_var_define.h, Depend on Ultrasound_obstacle_avoidance.c call.
  */
 void UOA_debug_print(const char *s, uint16_t len)
 {
@@ -215,28 +215,28 @@ int main(void)
   MX_TIM4_Init();
   MX_TIM1_Init();
   /* USER CODE BEGIN 2 */
-  // 全局变量赋值语句
-  huart_pin = &huart1; // 将全局变量 huart_pin 指向 huart1 的地址，以便在其他函数中使用
+  // global variable assignment statement
+  huart_pin = &huart1; // set global variables huart_pin point to huart1 address for use in other functions
 
-  motor_tim_pin = &htim2;      // 将全局变量 motor_tim_pin 指向 htim2 的地址，以便在其他函数中使用
-  grip_tim_pin = &htim4;       // 控制抓夹舵机定时器的句柄
-  arm_tim_pin = &htim1;        // 控制机械臂
-  dump_track_tim_pin = &htim4; // 控制翻斗
+  motor_tim_pin = &htim2;      // set global variables motor_tim_pin point to htim2 address for use in other functions
+  grip_tim_pin = &htim4;       // Handle that controls the gripper servo timer
+  arm_tim_pin = &htim1;        // Control the robotic arm
+  dump_track_tim_pin = &htim4; // Control tipping bucket
 
-  HAL_TIM_PWM_Start(motor_tim_pin, TIM_CHANNEL_1);      // 开启TIM2第一通道PWM输出（左前轮 PA0）
-  HAL_TIM_PWM_Start(motor_tim_pin, TIM_CHANNEL_2);      // 开启TIM2第二通道PWM输出（右前轮 PA1）
-  HAL_TIM_PWM_Start(grip_tim_pin, TIM_CHANNEL_2);       // 开启TIM4第二通道PWM输出（抓夹 PB7）
-  HAL_TIM_PWM_Start(arm_tim_pin, TIM_CHANNEL_4);        // 开启TIM1第4通道PWM输出（机械臂）
-  HAL_TIM_PWM_Start(dump_track_tim_pin, TIM_CHANNEL_3); // 开启TIM4第3通道PWM输出（翻斗）
+  HAL_TIM_PWM_Start(motor_tim_pin, TIM_CHANNEL_1);      // turn onTIM2first channelPWMOutput (front left wheel PA0）
+  HAL_TIM_PWM_Start(motor_tim_pin, TIM_CHANNEL_2);      // turn onTIM2Second channelPWMOutput (right front wheel PA1）
+  HAL_TIM_PWM_Start(grip_tim_pin, TIM_CHANNEL_2);       // turn onTIM4Second channelPWMoutput(grabber PB7）
+  HAL_TIM_PWM_Start(arm_tim_pin, TIM_CHANNEL_4);        // turn onTIM1No.4aislePWMOutput (robot arm)
+  HAL_TIM_PWM_Start(dump_track_tim_pin, TIM_CHANNEL_3); // turn onTIM4No.3aislePWMOutput (tipping bucket)
   // ARR100
 
-  HAL_UART_Receive_IT(huart_pin, &rx_buffer, 1); // 开启串口接收中断（注意要传地址）
+  HAL_UART_Receive_IT(huart_pin, &rx_buffer, 1); // Enable serial port reception interrupt (note that you need to pass the address)
 
-  // 舵机复位
-  __HAL_TIM_SET_COMPARE(grip_tim_pin, TIM_CHANNEL_2, release_CCR);                // 先让抓夹松开
-	arm_reset();               // 先让机械臂复位
-  __HAL_TIM_SET_COMPARE(dump_track_tim_pin, TIM_CHANNEL_3, dump_track_reset_CCR); // 先让翻斗复位
-  HAL_Delay(500);                                                                 // 等待舵机动作完成
+  // Servo reset
+  __HAL_TIM_SET_COMPARE(grip_tim_pin, TIM_CHANNEL_2, release_CCR);                // Let the gripper loosen first
+	arm_reset();               // Let the robotic arm reset first
+  __HAL_TIM_SET_COMPARE(dump_track_tim_pin, TIM_CHANNEL_3, dump_track_reset_CCR); // Let the tipping bucket reset first
+  HAL_Delay(500);                                                                 // Wait for the steering gear action to complete
 
   /* USER CODE END 2 */
 
@@ -247,33 +247,33 @@ int main(void)
     if (if_auto == 1)
     {
 
-      UOA(); // 超声波避障函数
+      UOA(); // Ultrasonic obstacle avoidance function
     }
 
-    // 测距避障测试(参数顺序: TRIG引脚, TRIG所在GPIO组, ECHO引脚, ECHO所在GPIO组)
+    // Ranging and obstacle avoidance test(Parameter order: TRIGpin, TRIGlocationGPIOGroup, ECHOpin, ECHOlocationGPIOGroup)
     //    uint32_t d = UltraSound_get_dis(GPIO_PIN_3, GPIOA, GPIO_PIN_2, GPIOA);
     //    if (d < shortest_d && d != 0)
     //    {
-    //      HAL_GPIO_WritePin(GPIOB, STBY, GPIO_PIN_SET); // 置STBY引脚为高电平，使能驱动板
+    //      HAL_GPIO_WritePin(GPIOB, STBY, GPIO_PIN_SET); // setSTBYThe pin is high level to enable the driver board
     //      HAL_GPIO_WritePin(GPIOB, AIN1, GPIO_PIN_SET);
     //      HAL_GPIO_WritePin(GPIOB, AIN2, GPIO_PIN_RESET);
-    //      __HAL_TIM_SET_COMPARE(motor_tim_pin, TIM_CHANNEL_1, PWM_High); // 设置PWM高电平时间
-    // #if US_DIST_SERIAL_ENABLE                                            /* 关闭时这里整段不编译，串口不发送任何测试数据 */
-    //      /* 以 ASCII 文本发送距离，串口助手才能看到可读数字。
-    //         原来发送的是原始二进制字节 (uint8_t)d，例如 50mm 会发 0x32，
-    //         在文本模式下就显示成一堆控制字符/乱码。 */
+    //      __HAL_TIM_SET_COMPARE(motor_tim_pin, TIM_CHANNEL_1, PWM_High); // set upPWMhigh time
+    // #if US_DIST_SERIAL_ENABLE                                            /* When closed, the entire section will not be compiled and the serial port will not send any test data. */
+    //      /* by ASCII The text is sent from a distance before the serial port assistant can see the readable number.
+    //         It turns out that what is sent is the raw binary bytes (uint8_t)d，For example 50mm Will make 0x32，
+    //         In text mode, it displays as a bunch of control characters/Garbled characters. */
     //      char msg[24];
     //      int len = sprintf(msg, "dis=%dmm\r\n", (int)d);
-    //      uart_write(msg, (uint16_t)len); /* 不占 HAL 锁的发送，避免阻塞串口接收 */
+    //      uart_write(msg, (uint16_t)len); /* Not occupy HAL Lock transmission to avoid blocking serial port reception */
     // #endif                                /* US_DIST_SERIAL_ENABLE */
     //    }
 
-    /* 串口中断只负责收数据并置标志，真正的动作（尤其含 HAL_Delay 的舵机动作）
-       放到主循环里执行，否则 SysTick 优先级低于 USART1，中断里 HAL_Delay 会死等 */
+    /* The serial port interrupt is only responsible for receiving data and setting flags. The real action (especially including HAL_Delay steering gear action)
+       Put it in the main loop for execution, otherwise SysTick Priority lower than USART1，Interrupt HAL_Delay Will die and wait */
     if (cmd_ready)
     {
       cmd_ready = 0;
-      RDC(rx_buffer); // 调用RDC函数处理接收到的数据
+      RDC(rx_buffer); // callRDCFunction to process the received data
     }
     /* USER CODE END WHILE */
 

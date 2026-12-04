@@ -1,20 +1,20 @@
 #include "func_var_define.h"
-/*抓夹从松开到抓紧的函数*/
+/*The function of the gripper from releasing to grasping*/
 void Grip_grip_grip()
 {
 		HAL_GPIO_WritePin(GPIOC,GPIO_PIN_13,GPIO_PIN_RESET);
 
-	//	//读取ccr寄存器值，判断是否需要抓紧，如果需要抓紧，则将舵机从松开位置转到抓紧位置
+	//	//readccrRegister value to determine whether it needs to be grasped. If it needs to be grasped, turn the servo from the release position to the grasp position.
 	if (TIM4->CCR2 == grip_CCR)
 	{
 		return;
 	}
 
-	/* 以“当前 CCR 值”作为起点：以前写死从 release_CCR 开始，
-	   所以连续按同一个键时舵机会先冲到另一边再走回来 */
+	/* by“current CCR value”As a starting point: I used to write to death from release_CCR start,
+	   Therefore, when the same key is pressed continuously, the servo will rush to the other side and then come back. */
 	uint16_t now_CCR = (uint16_t)__HAL_TIM_GET_COMPARE(grip_tim_pin, TIM_CHANNEL_2);
 
-	if (now_CCR < grip_CCR) // 脉宽需要变大，正向走
+	if (now_CCR < grip_CCR) // The pulse width needs to be larger and move forward
 	{
 		for (uint16_t i = now_CCR; i < grip_CCR; i+=grip_crr_step)
 		{
@@ -22,7 +22,7 @@ void Grip_grip_grip()
 			HAL_Delay(grip_delay);
 		}
 	}
-	else // 脉宽需要变小，反向走
+	else // The pulse width needs to be smaller and run in the opposite direction.
 	{
 		for (uint16_t i = now_CCR; i > grip_CCR; i-=grip_crr_step)
 		{
@@ -31,5 +31,5 @@ void Grip_grip_grip()
 		}
 	}
 
-	__HAL_TIM_SET_COMPARE(grip_tim_pin, TIM_CHANNEL_2, grip_CCR); // 补偿最后一格，精确落到目标角度
+	__HAL_TIM_SET_COMPARE(grip_tim_pin, TIM_CHANNEL_2, grip_CCR); // Compensate the last frame and accurately fall to the target angle
 }
