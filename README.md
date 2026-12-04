@@ -1,5 +1,7 @@
 # Main_program
 
+**语言 / Language:** 中文 | [English](README.en.md)
+
 基于 STM32F103C8T6 + HAL 库的项目：JGB37-520 编码器电机 + 抓夹舵机 + HY-SRF05 超声波测距。
 
 - 工具链：Keil MDK（ARMCC V5.06 / AC5）
