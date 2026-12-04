@@ -2,7 +2,8 @@
  ******************************************************************************
  * @file    UltraSound.c
  * @brief   HY-SRF05 超声波测距库(STM32F1 + HAL) —— 非阻塞版
- * @note    对外只需要 UltraSound_get_dis(): 非阻塞, 循环里调用即可。
+ * @note    对外只需要 UltraSound_get_dis(trig_pin, trig_port,
+ *          echo_pin, echo_port): 非阻塞, 循环里调用即可。
  *          原理: TRIG 发 >=10us 高脉冲 -> 模块发波 -> ECHO 高电平宽度就是
  *                超声波往返时间(us) -> 距离 = 往返时间 x 0.17mm
  ******************************************************************************
@@ -25,13 +26,21 @@ static US_State_t us_state = US_ST_IDLE;
 static uint32_t us_last_trig_tick = 0U; /* 上一次发 TRIG 的 ms 时刻(限流间隔用) */
 static uint32_t us_trig_tick = 0U;      /* 本轮发 TRIG 的 ms 时刻(超时基准) */
 static uint16_t us_width_start = 0U;    /* 本轮 ECHO 上升沿的 us 计数值 */
-static uint16_t us_result = 0U;         /* 最近一次已完成的距离(mm), 0 = 无效 */
+static uint32_t us_result = 0U;         /* 最近一次已完成的距离(mm), 0 = 无效 */
+static uint8_t us_result_new = 0U;      /* 1 = 有新的完成结果待读取(配合 UltraSound_result_ready) */
+
+/* 本轮测距实际使用的引脚(发 TRIG 时由参数保存, 测量过程中固定不变) */
+static GPIO_TypeDef *us_trig_port = NULL;
+static uint16_t us_trig_pin = 0U;
+static GPIO_TypeDef *us_echo_port = NULL;
+static uint16_t us_echo_pin = 0U;
 
 /* Private function prototypes -----------------------------------------------*/
 static uint32_t us_tim_clock(void);
 static uint16_t us_counter(void);
 static void us_delay(uint32_t us);
-static uint16_t us_calc_mm(uint16_t width_us);
+static uint32_t us_calc_mm(uint16_t width_us);
+static void us_gpio_clk_enable(GPIO_TypeDef *port);
 
 /* Private functions ---------------------------------------------------------*/
 
@@ -80,11 +89,53 @@ static void us_delay(uint32_t us)
 }
 
 /**
+ * @brief  使能某个 GPIO 端口的时钟(按端口指针查表)
+ * @param  port GPIO 端口基址指针, 如 GPIOA / GPIOB ...
+ */
+static void us_gpio_clk_enable(GPIO_TypeDef *port)
+{
+    if (port == GPIOA)
+    {
+        __HAL_RCC_GPIOA_CLK_ENABLE();
+    }
+    else if (port == GPIOB)
+    {
+        __HAL_RCC_GPIOB_CLK_ENABLE();
+    }
+    else if (port == GPIOC)
+    {
+        __HAL_RCC_GPIOC_CLK_ENABLE();
+    }
+    else if (port == GPIOD)
+    {
+        __HAL_RCC_GPIOD_CLK_ENABLE();
+    }
+#ifdef GPIOE
+    else if (port == GPIOE)
+    {
+        __HAL_RCC_GPIOE_CLK_ENABLE();
+    }
+#endif
+#ifdef GPIOF
+    else if (port == GPIOF)
+    {
+        __HAL_RCC_GPIOF_CLK_ENABLE();
+    }
+#endif
+#ifdef GPIOG
+    else if (port == GPIOG)
+    {
+        __HAL_RCC_GPIOG_CLK_ENABLE();
+    }
+#endif
+}
+
+/**
  * @brief  把 ECHO 脉宽(us)换算成距离(mm), 超范围返回 0(无效)
  * @param  width_us ECHO 高电平宽度(us) = 超声波往返时间
  * @retval 距离(mm), 无效时返回 ULTRASOUND_INVALID_DISTANCE(0)
  */
-static uint16_t us_calc_mm(uint16_t width_us)
+static uint32_t us_calc_mm(uint16_t width_us)
 {
     uint32_t mm;
 
@@ -101,39 +152,21 @@ static uint16_t us_calc_mm(uint16_t width_us)
         return ULTRASOUND_INVALID_DISTANCE;
     }
 
-    return (uint16_t)mm;
+    return mm;
 }
 
 /* Exported functions --------------------------------------------------------*/
 
 /**
- * @brief  初始化超声波库(配置 TRIG/ECHO 引脚 + 1us 时基定时器)
+ * @brief  初始化超声波库(配置 1us 时基定时器)
  * @retval 1 = 成功, 0 = 定时器初始化失败
  */
 uint8_t UltraSound_init(void)
 {
-    GPIO_InitTypeDef gpio = {0};
     TIM_ClockConfigTypeDef clk = {0};
     uint32_t tim_clock;
 
-    /* 1) 引脚: TRIG 推挽输出(先拉低, 避免上电误触发), ECHO 浮空输入 */
-    US_TRIG_CLK_ENABLE();
-    US_ECHO_CLK_ENABLE();
-
-    HAL_GPIO_WritePin(US_TRIG_GPIO_PORT, US_TRIG_PIN, GPIO_PIN_RESET);
-
-    gpio.Pin = US_TRIG_PIN;
-    gpio.Mode = GPIO_MODE_OUTPUT_PP;
-    gpio.Pull = GPIO_NOPULL;
-    gpio.Speed = GPIO_SPEED_FREQ_HIGH; /* 12us 窄脉冲, 用高速档让边沿更陡 */
-    HAL_GPIO_Init(US_TRIG_GPIO_PORT, &gpio);
-
-    gpio.Pin = US_ECHO_PIN;
-    gpio.Mode = GPIO_MODE_INPUT;
-    gpio.Pull = GPIO_NOPULL;
-    HAL_GPIO_Init(US_ECHO_GPIO_PORT, &gpio);
-
-    /* 2) 时基定时器: 1MHz 自由运行计数器(不产生中断, 不占中断向量) */
+    /* 时基定时器: 1MHz 自由运行计数器(不产生中断, 不占中断向量) */
     US_TIM_CLK_ENABLE();
     tim_clock = us_tim_clock();
 
@@ -163,6 +196,7 @@ uint8_t UltraSound_init(void)
     us_last_trig_tick = HAL_GetTick() - US_MIN_INTERVAL_MS;
     us_state = US_ST_IDLE;
     us_result = ULTRASOUND_INVALID_DISTANCE;
+    us_result_new = 0U;
     us_inited = 1U;
 
     return 1U;
@@ -170,12 +204,18 @@ uint8_t UltraSound_init(void)
 
 /**
  * @brief  非阻塞测距: 驱动状态机并返回最近一次已完成的距离
+ * @param  trig_pin  TRIG 引脚号, 如 GPIO_PIN_3
+ * @param  trig_port TRIG 所在的 GPIO 端口, 如 GPIOA
+ * @param  echo_pin  ECHO 引脚号, 如 GPIO_PIN_2
+ * @param  echo_port ECHO 所在的 GPIO 端口, 如 GPIOA
  * @retval 距离(mm), 无效/尚未测到 时返回 ULTRASOUND_INVALID_DISTANCE(0)
  */
-uint16_t UltraSound_get_dis(void)
+uint32_t UltraSound_get_dis(uint16_t trig_pin, GPIO_TypeDef *trig_port,
+                            uint16_t echo_pin, GPIO_TypeDef *echo_port)
 {
     uint32_t now_tick;
     uint16_t width_us;
+    GPIO_InitTypeDef gpio = {0};
 
     /* 0) 首次调用自动初始化, 使用者不用管 */
     if (us_inited == 0U)
@@ -195,10 +235,33 @@ uint16_t UltraSound_get_dis(void)
         /* 与上一次测距至少间隔 US_MIN_INTERVAL_MS, 防止回波串扰 */
         if ((now_tick - us_last_trig_tick) >= US_MIN_INTERVAL_MS)
         {
+            /* 保存本轮使用的引脚, 测量过程中固定用这一组 */
+            us_trig_port = trig_port;
+            us_trig_pin = trig_pin;
+            us_echo_port = echo_port;
+            us_echo_pin = echo_pin;
+
+            /* 配置引脚: TRIG 推挽输出, ECHO 浮空输入 */
+            us_gpio_clk_enable(us_trig_port);
+            us_gpio_clk_enable(us_echo_port);
+
+            HAL_GPIO_WritePin(us_trig_port, us_trig_pin, GPIO_PIN_RESET);
+
+            gpio.Pin = us_trig_pin;
+            gpio.Mode = GPIO_MODE_OUTPUT_PP;
+            gpio.Pull = GPIO_NOPULL;
+            gpio.Speed = GPIO_SPEED_FREQ_HIGH; /* 12us 窄脉冲, 用高速档让边沿更陡 */
+            HAL_GPIO_Init(us_trig_port, &gpio);
+
+            gpio.Pin = us_echo_pin;
+            gpio.Mode = GPIO_MODE_INPUT;
+            gpio.Pull = GPIO_NOPULL;
+            HAL_GPIO_Init(us_echo_port, &gpio);
+
             /* 发 TRIG 高脉冲(只有这 12us 是忙等) */
-            HAL_GPIO_WritePin(US_TRIG_GPIO_PORT, US_TRIG_PIN, GPIO_PIN_SET);
+            HAL_GPIO_WritePin(us_trig_port, us_trig_pin, GPIO_PIN_SET);
             us_delay(US_TRIG_PULSE_US);
-            HAL_GPIO_WritePin(US_TRIG_GPIO_PORT, US_TRIG_PIN, GPIO_PIN_RESET);
+            HAL_GPIO_WritePin(us_trig_port, us_trig_pin, GPIO_PIN_RESET);
 
             us_trig_tick = now_tick;
             us_last_trig_tick = now_tick;
@@ -211,8 +274,9 @@ uint16_t UltraSound_get_dis(void)
         {
             us_result = ULTRASOUND_INVALID_DISTANCE; /* 超时: 没有回波 */
             us_state = US_ST_IDLE;
+            us_result_new = 1U;
         }
-        else if (HAL_GPIO_ReadPin(US_ECHO_GPIO_PORT, US_ECHO_PIN) == GPIO_PIN_SET)
+        else if (HAL_GPIO_ReadPin(us_echo_port, us_echo_pin) == GPIO_PIN_SET)
         {
             us_width_start = us_counter(); /* 上升沿: 记下起始时刻 */
             us_state = US_ST_MEASURING;
@@ -220,21 +284,24 @@ uint16_t UltraSound_get_dis(void)
         break;
 
     case US_ST_MEASURING:
-        if (HAL_GPIO_ReadPin(US_ECHO_GPIO_PORT, US_ECHO_PIN) == GPIO_PIN_RESET)
+        if (HAL_GPIO_ReadPin(us_echo_port, us_echo_pin) == GPIO_PIN_RESET)
         {
             width_us = (uint16_t)(us_counter() - us_width_start); /* 下降沿: 宽度到手 */
             us_result = us_calc_mm(width_us);
             us_state = US_ST_IDLE;
+            us_result_new = 1U;
         }
         else if ((uint16_t)(us_counter() - us_width_start) >= US_MAX_ECHO_US)
         {
             us_result = ULTRASOUND_INVALID_DISTANCE; /* 超出量程 */
             us_state = US_ST_IDLE;
+            us_result_new = 1U;
         }
         else if ((now_tick - us_trig_tick) >= US_ECHO_TIMEOUT_MS)
         {
             us_result = ULTRASOUND_INVALID_DISTANCE; /* 超时保护, 防止卡死 */
             us_state = US_ST_IDLE;
+            us_result_new = 1U;
         }
         break;
 
@@ -244,4 +311,27 @@ uint16_t UltraSound_get_dis(void)
     }
 
     return us_result;
+}
+
+/**
+ * @brief  查询是否有"新的完成结果"待读取(配合多传感器轮询)
+ * @param  out_mm 输出距离(mm); 没有新结果时不会写入
+ * @retval 1 = 有新的完成结果(out_mm 已更新); 0 = 本次测量还没结束
+ * @note   每调用一次 UltraSound_get_dis() 驱动状态机后, 再调用本函数,
+ *         即可知道"当前这个传感器"是否已测完。结果读出即被清除,
+ *         每个完成结果只报告一次, 供多传感器轮询时正确归属。
+ */
+uint8_t UltraSound_result_ready(uint32_t *out_mm)
+{
+    if (us_result_new == 0U)
+    {
+        return 0U;
+    }
+
+    us_result_new = 0U;
+    if (out_mm != NULL)
+    {
+        *out_mm = us_result;
+    }
+    return 1U;
 }

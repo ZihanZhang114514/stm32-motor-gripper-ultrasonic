@@ -8,11 +8,13 @@
  *   2) 把 UltraSound.c 加入 Keil 工程的编译列表(Application/User/Core 组)
  *   3) 在需要测距的 .c 文件里 #include "UltraSound.h"
  *
- * 用法(非阻塞, 放在主循环里即可):
+ * 用法(非阻塞, 放在主循环里即可, TRIG/ECHO 引脚每次调用时传入):
  *
  *       while (1)
  *       {
- *           uint16_t d = UltraSound_get_dis();      // 立即返回, 不阻塞
+ *           // 参数顺序: TRIG引脚, TRIG所在GPIO组, ECHO引脚, ECHO所在GPIO组
+ *           uint32_t d = UltraSound_get_dis(GPIO_PIN_3, GPIOA,
+ *                                           GPIO_PIN_2, GPIOA);
  *           if (d != ULTRASOUND_INVALID_DISTANCE)   // 0 = 还没测到/本次无效
  *           {
  *               // d 是最近一次已完成测距的结果, 单位 mm
@@ -28,7 +30,7 @@
  * 设计要点:
  *   - 库内部占用 US_TIM(默认 TIM3)做 1MHz 自由运行计数器, 1 个计数 = 1us,
  *     不产生中断, 不占中断向量, 因此不用改 stm32f1xx_it.c
- *   - TRIG/ECHO 引脚由库在初始化时自己配置, 不依赖 MX_GPIO_Init
+ *   - TRIG/ECHO 引脚在每次发 TRIG 前由库按传入参数配置, 不依赖 MX_GPIO_Init
  *   - 除发 TRIG 脉冲的 12us 忙等外, 其余全靠状态机推进, 不占 CPU
  *   - 与 TIM2(电机 PWM)、TIM4(抓夹舵机 PWM)无冲突
  *
@@ -49,24 +51,13 @@ extern "C"
 #include "main.h"
 
 /* ---------------------------------------------------------------------------
- * 一、硬件连接(换引脚只改这 6 行)
- * -------------------------------------------------------------------------*/
-#define US_TRIG_GPIO_PORT GPIOA /* TRIG: 单片机输出, 接模块 TRIG */
-#define US_TRIG_PIN GPIO_PIN_3
-#define US_TRIG_CLK_ENABLE() __HAL_RCC_GPIOA_CLK_ENABLE()
-
-#define US_ECHO_GPIO_PORT GPIOA /* ECHO: 单片机输入, 接模块 ECHO */
-#define US_ECHO_PIN GPIO_PIN_2
-#define US_ECHO_CLK_ENABLE() __HAL_RCC_GPIOA_CLK_ENABLE()
-
-/* ---------------------------------------------------------------------------
- * 二、时基定时器(必须是一个没被占用的通用定时器)
+ * 一、时基定时器(必须是一个没被占用的通用定时器)
  * -------------------------------------------------------------------------*/
 #define US_TIM TIM3
 #define US_TIM_CLK_ENABLE() __HAL_RCC_TIM3_CLK_ENABLE()
 
 /* ---------------------------------------------------------------------------
- * 三、可调参数
+ * 二、可调参数
  * -------------------------------------------------------------------------*/
 #define ULTRASOUND_INVALID_DISTANCE 0U /* 测距失败(无回波/超量程)时返回的值 */
 
@@ -81,27 +72,41 @@ extern "C"
 #define US_MIN_ECHO_US 118U   /* 对应 US_MIN_VALID_MM */
 #define US_MAX_ECHO_US 26470U /* 对应 US_MAX_VALID_MM */
 
-    /* ---------------------------------------------------------------------------
-     * 四、对外接口
-     * -------------------------------------------------------------------------*/
+   /* ---------------------------------------------------------------------------
+    * 三、对外接口
+    * -------------------------------------------------------------------------*/
 
-    /**
-     * @brief  初始化超声波库(配置 TRIG/ECHO 引脚 + 1us 时基定时器)
-     * @note   UltraSound_get_dis() 首次调用会自己调用本函数, 一般不用手动调用。
-     *         重复调用是安全的(会重新配置一遍)。
-     * @retval 1 = 成功, 0 = 定时器初始化失败
-     */
-    uint8_t UltraSound_init(void);
+   /**
+    * @brief  初始化超声波库(配置 1us 时基定时器)
+    * @note   UltraSound_get_dis() 首次调用会自己调用本函数, 一般不用手动调用。
+    *         重复调用是安全的(会重新配置一遍定时器)。
+    * @retval 1 = 成功, 0 = 定时器初始化失败
+    */
+   uint8_t UltraSound_init(void);
 
-    /**
-     * @brief  非阻塞测距: 驱动状态机并返回最近一次已完成的距离
-     * @note   每次调用立即返回(内部只有发 TRIG 的 12us 忙等), 可放心放在主循环里。
-     *         在"正在测量"期间返回上一次的结果; 从未测到过时返回
-     *         ULTRASOUND_INVALID_DISTANCE(0)。
-     * @retval 距离, 单位 mm, 范围 US_MIN_VALID_MM ~ US_MAX_VALID_MM;
-     *         无回波 / 超时 / 超量程时返回 ULTRASOUND_INVALID_DISTANCE(0)
-     */
-    uint16_t UltraSound_get_dis(void);
+   /**
+    * @brief  非阻塞测距: 驱动状态机并返回最近一次已完成的距离
+    * @param  trig_pin  TRIG 引脚号, 如 GPIO_PIN_3
+    * @param  trig_port TRIG 所在的 GPIO 端口, 如 GPIOA
+    * @param  echo_pin  ECHO 引脚号, 如 GPIO_PIN_2
+    * @param  echo_port ECHO 所在的 GPIO 端口, 如 GPIOA
+    * @note   每次调用立即返回(内部只有发 TRIG 的 12us 忙等), 可放心放在主循环里。
+    *         在"正在测量"期间返回上一次的结果; 从未测到过时返回
+    *         ULTRASOUND_INVALID_DISTANCE(0)。
+    * @retval 距离, 单位 mm, 范围 US_MIN_VALID_MM ~ US_MAX_VALID_MM;
+    *         无回波 / 超时 / 超量程时返回 ULTRASOUND_INVALID_DISTANCE(0)
+    */
+   uint32_t UltraSound_get_dis(uint16_t trig_pin, GPIO_TypeDef *trig_port,
+                               uint16_t echo_pin, GPIO_TypeDef *echo_port);
+
+   /**
+    * @brief  查询是否有"新的完成结果"待读取(配合多传感器轮询)
+    * @param  out_mm 输出距离(mm); 没有新结果时不会写入
+    * @retval 1 = 有新的完成结果; 0 = 本次测量还没结束
+    * @note   每调用一次 UltraSound_get_dis() 驱动状态机后, 再调用本函数,
+    *         即可知道"当前这个传感器"是否已测完。结果读出即被清除。
+    */
+   uint8_t UltraSound_result_ready(uint32_t *out_mm);
 
 #ifdef __cplusplus
 }

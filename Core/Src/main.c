@@ -23,7 +23,7 @@
 /* USER CODE BEGIN Includes */
 #include <stdio.h>           /* sprintf: 把距离转成可读文本再发送 */
 #include "func_var_define.h" /* RDC() / Grip_*() 原型及全局变量 extern 声明 */
-#include "UltraSound.h"      /* 超声波库(非阻塞): 循环里调用 UltraSound_get_dis() 拿 mm 距离 */
+#include "UltraSound.h"      /* 超声波库(非阻塞): 循环里调用 UltraSound_get_dis(trig引脚, trig组, echo引脚, echo组) 拿 mm 距离 */
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -44,7 +44,7 @@
  * 开启时串口助手波特率请设为 115200，输出格式如：dis=52mm
  * 以后想临时关掉这个调试输出，只改下面这一个数字即可。
  * ====================================================*/
-#define US_DIST_SERIAL_ENABLE 0
+#define US_DIST_SERIAL_ENABLE 1
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -53,6 +53,7 @@
 /* USER CODE END PM */
 
 /* Private variables ---------------------------------------------------------*/
+TIM_HandleTypeDef htim1;
 TIM_HandleTypeDef htim2;
 TIM_HandleTypeDef htim4;
 
@@ -60,21 +61,54 @@ UART_HandleTypeDef huart1;
 
 /* USER CODE BEGIN PV */
 /* 全局变量的“定义”只放在这里，其他文件通过 func_var_define.h 的 extern 声明访问 */
-uint16_t PWM_High = 60;          // 高速时PWM CRR寄存器值
-uint16_t PWM_Low = 10;           // 低速时PWM CRR寄存器值
-uint8_t rx_buffer;               // 串口接收缓冲区
-UART_HandleTypeDef *huart_pin;   // 指向 huart1，供其他文件使用
-TIM_HandleTypeDef *tim_pin;      // 指向 htim2，供其他文件使用
-TIM_HandleTypeDef *grip_tim_pin; // 指向tim4
-uint16_t grip_CCR = 75;          // 抓夹抓紧的角度（90du）对应的CCR值
-uint16_t release_CCR = 125;      // 抓夹松开的角度（180du）对应的CCR值
-volatile uint8_t cmd_ready = 0;  // 串口命令到达标志：中断里置1，主循环里处理
+// 直流电机速度控制
+uint16_t PWM_High = 60; // 高速时PWM CRR寄存器值
+uint16_t PWM_Low = 10;  // 低速时PWM CRR寄存器值
+
+uint8_t rx_buffer; // 串口接收缓冲区
+// 句柄指针
+UART_HandleTypeDef *huart_pin;         // 指向 huart1，供其他文件使用
+TIM_HandleTypeDef *motor_tim_pin;      // 指向 htim2，供其他文件使用
+TIM_HandleTypeDef *grip_tim_pin;       // 指向tim4
+TIM_HandleTypeDef *arm_tim_pin;        // 指向tim1
+TIM_HandleTypeDef *dump_track_tim_pin; // 指向tim4
+// 抓夹控制变量（270du）
+uint16_t grip_CCR = 25;    // 抓夹抓紧的角度(30)对应的CCR值
+uint16_t release_CCR = 75; // 抓夹松开的角度(135)对应的CCR值
+// 机械臂控制变量
+uint16_t arm_flip_CCR = 100; // 机械臂翻过去的角度(270)
+uint16_t arm_reset_CCR = 25; // 机械臂复位的角度(0)
+// 翻斗控制变量(待定)
+uint16_t dump_track_flip_CCR = 31;  // 翻斗翻过去的角度(15)
+uint16_t dump_track_reset_CCR = 81; // 翻斗复位的角度(150)
+
+// 各电机控制引脚
+uint16_t front_A01 = front_A01_Pin; // 前轮控制板A01引脚
+uint16_t front_A02 = front_A02_Pin; // 前轮控制板A02引脚
+uint16_t front_B01 = front_B01_Pin; // 前轮控制板B01引脚
+uint16_t front_B02 = front_B02_Pin; // 前轮控制板B02引脚
+uint16_t back_A01 = back_A01_Pin;   // 后轮控制板A01引脚
+uint16_t back_A02 = back_A02_Pin;   // 后轮控制板A02引脚
+uint16_t back_B01 = back_B01_Pin;   // 后轮控制板B01引脚
+uint16_t back_B02 = back_B02_Pin;   // 后轮控制板B02引脚
+uint16_t stby = STBY_Pin;           // 电机控制板STBY引脚
+
+volatile uint8_t cmd_ready = 0; // 串口命令到达标志：中断里置1，主循环里处理
 
 // uint16_t grip_CCR = 75;         // 设置抓紧时的CCR寄存器值
 // uint16_t release_CCR = 125;     // 设置松开时的CCR寄存器值
 
+// main.c私有变量
+uint16_t shortest_d = 100; // 避障所允许的最小距离
+// 平滑函数配置
 uint16_t grip_delay = 10;
 uint16_t grip_crr_step = 1;
+uint16_t arm_flip_delay = 40;
+uint16_t arm_flip_crr_step = 1;
+uint16_t arm_reset_delay = 30;
+uint16_t arm_reset_crr_step = 1;
+// 手动自动切换变量
+uint8_t if_auto = 0;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -83,6 +117,7 @@ static void MX_GPIO_Init(void);
 static void MX_TIM2_Init(void);
 static void MX_USART1_UART_Init(void);
 static void MX_TIM4_Init(void);
+static void MX_TIM1_Init(void);
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
@@ -129,6 +164,21 @@ static void uart_write(const char *s, uint16_t len)
 
 #endif /* US_DIST_SERIAL_ENABLE */
 
+/**
+ * @brief  供避障模块调试打印: 把一段文本发到 USART1(调试关闭时为空操作)
+ * @note   放在这里是为了复用上面 uart_write() 的"绕开 HAL 锁"逻辑。
+ *         声明在 func_var_define.h, 由 Ultrasound_obstacle_avoidance.c 调用。
+ */
+void UOA_debug_print(const char *s, uint16_t len)
+{
+#if US_DIST_SERIAL_ENABLE
+  uart_write(s, len);
+#else
+  (void)s;
+  (void)len;
+#endif
+}
+
 /* USER CODE END 0 */
 
 /**
@@ -163,18 +213,30 @@ int main(void)
   MX_TIM2_Init();
   MX_USART1_UART_Init();
   MX_TIM4_Init();
+  MX_TIM1_Init();
   /* USER CODE BEGIN 2 */
   // 全局变量赋值语句
   huart_pin = &huart1; // 将全局变量 huart_pin 指向 huart1 的地址，以便在其他函数中使用
 
-  tim_pin = &htim2;      // 将全局变量 tim_pin 指向 htim2 的地址，以便在其他函数中使用
-  grip_tim_pin = &htim4; // 控制抓夹舵机定时器的句柄
+  motor_tim_pin = &htim2;      // 将全局变量 motor_tim_pin 指向 htim2 的地址，以便在其他函数中使用
+  grip_tim_pin = &htim4;       // 控制抓夹舵机定时器的句柄
+  arm_tim_pin = &htim1;        // 控制机械臂
+  dump_track_tim_pin = &htim4; // 控制翻斗
 
-  HAL_TIM_PWM_Start(tim_pin, TIM_CHANNEL_1);      // 开启TIM2第一通道PWM输出
-  HAL_TIM_PWM_Start(grip_tim_pin, TIM_CHANNEL_4); // 开启TIM4第四通道PWM输出
+  HAL_TIM_PWM_Start(motor_tim_pin, TIM_CHANNEL_1);      // 开启TIM2第一通道PWM输出（左前轮 PA0）
+  HAL_TIM_PWM_Start(motor_tim_pin, TIM_CHANNEL_2);      // 开启TIM2第二通道PWM输出（右前轮 PA1）
+  HAL_TIM_PWM_Start(grip_tim_pin, TIM_CHANNEL_2);       // 开启TIM4第二通道PWM输出（抓夹 PB7）
+  HAL_TIM_PWM_Start(arm_tim_pin, TIM_CHANNEL_4);        // 开启TIM1第4通道PWM输出（机械臂）
+  HAL_TIM_PWM_Start(dump_track_tim_pin, TIM_CHANNEL_3); // 开启TIM4第3通道PWM输出（翻斗）
   // ARR100
 
   HAL_UART_Receive_IT(huart_pin, &rx_buffer, 1); // 开启串口接收中断（注意要传地址）
+
+  // 舵机复位
+  __HAL_TIM_SET_COMPARE(grip_tim_pin, TIM_CHANNEL_2, release_CCR);                // 先让抓夹松开
+	arm_reset();               // 先让机械臂复位
+  __HAL_TIM_SET_COMPARE(dump_track_tim_pin, TIM_CHANNEL_3, dump_track_reset_CCR); // 先让翻斗复位
+  HAL_Delay(500);                                                                 // 等待舵机动作完成
 
   /* USER CODE END 2 */
 
@@ -182,23 +244,29 @@ int main(void)
   /* USER CODE BEGIN WHILE */
   while (1)
   {
-    // 测距避障测试
-    uint16_t d = UltraSound_get_dis();
-    if (d < 100 && d != 0)
+    if (if_auto == 1)
     {
-      HAL_GPIO_WritePin(GPIOB, STBY, GPIO_PIN_SET); // 置STBY引脚为高电平，使能驱动板
-      HAL_GPIO_WritePin(GPIOB, AIN1, GPIO_PIN_RESET);
-      HAL_GPIO_WritePin(GPIOB, AIN2, GPIO_PIN_SET);
-      __HAL_TIM_SET_COMPARE(tim_pin, TIM_CHANNEL_1, PWM_High); // 设置PWM高电平时间
-#if US_DIST_SERIAL_ENABLE                                      /* 关闭时这里整段不编译，串口不发送任何测试数据 */
-      /* 以 ASCII 文本发送距离，串口助手才能看到可读数字。
-         原来发送的是原始二进制字节 (uint8_t)d，例如 50mm 会发 0x32，
-         在文本模式下就显示成一堆控制字符/乱码。 */
-      char msg[24];
-      int len = sprintf(msg, "dis=%dmm\r\n", (int)d);
-      uart_write(msg, (uint16_t)len); /* 不占 HAL 锁的发送，避免阻塞串口接收 */
-#endif                                /* US_DIST_SERIAL_ENABLE */
+
+      UOA(); // 超声波避障函数
     }
+
+    // 测距避障测试(参数顺序: TRIG引脚, TRIG所在GPIO组, ECHO引脚, ECHO所在GPIO组)
+    //    uint32_t d = UltraSound_get_dis(GPIO_PIN_3, GPIOA, GPIO_PIN_2, GPIOA);
+    //    if (d < shortest_d && d != 0)
+    //    {
+    //      HAL_GPIO_WritePin(GPIOB, STBY, GPIO_PIN_SET); // 置STBY引脚为高电平，使能驱动板
+    //      HAL_GPIO_WritePin(GPIOB, AIN1, GPIO_PIN_SET);
+    //      HAL_GPIO_WritePin(GPIOB, AIN2, GPIO_PIN_RESET);
+    //      __HAL_TIM_SET_COMPARE(motor_tim_pin, TIM_CHANNEL_1, PWM_High); // 设置PWM高电平时间
+    // #if US_DIST_SERIAL_ENABLE                                            /* 关闭时这里整段不编译，串口不发送任何测试数据 */
+    //      /* 以 ASCII 文本发送距离，串口助手才能看到可读数字。
+    //         原来发送的是原始二进制字节 (uint8_t)d，例如 50mm 会发 0x32，
+    //         在文本模式下就显示成一堆控制字符/乱码。 */
+    //      char msg[24];
+    //      int len = sprintf(msg, "dis=%dmm\r\n", (int)d);
+    //      uart_write(msg, (uint16_t)len); /* 不占 HAL 锁的发送，避免阻塞串口接收 */
+    // #endif                                /* US_DIST_SERIAL_ENABLE */
+    //    }
 
     /* 串口中断只负责收数据并置标志，真正的动作（尤其含 HAL_Delay 的舵机动作）
        放到主循环里执行，否则 SysTick 优先级低于 USART1，中断里 HAL_Delay 会死等 */
@@ -253,6 +321,69 @@ void SystemClock_Config(void)
 }
 
 /**
+ * @brief TIM1 Initialization Function
+ * @param None
+ * @retval None
+ */
+static void MX_TIM1_Init(void)
+{
+
+  /* USER CODE BEGIN TIM1_Init 0 */
+
+  /* USER CODE END TIM1_Init 0 */
+
+  TIM_MasterConfigTypeDef sMasterConfig = {0};
+  TIM_OC_InitTypeDef sConfigOC = {0};
+  TIM_BreakDeadTimeConfigTypeDef sBreakDeadTimeConfig = {0};
+
+  /* USER CODE BEGIN TIM1_Init 1 */
+
+  /* USER CODE END TIM1_Init 1 */
+  htim1.Instance = TIM1;
+  htim1.Init.Prescaler = 1439;
+  htim1.Init.CounterMode = TIM_COUNTERMODE_UP;
+  htim1.Init.Period = 999;
+  htim1.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
+  htim1.Init.RepetitionCounter = 0;
+  htim1.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+  if (HAL_TIM_PWM_Init(&htim1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sMasterConfig.MasterOutputTrigger = TIM_TRGO_RESET;
+  sMasterConfig.MasterSlaveMode = TIM_MASTERSLAVEMODE_DISABLE;
+  if (HAL_TIMEx_MasterConfigSynchronization(&htim1, &sMasterConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sConfigOC.OCMode = TIM_OCMODE_PWM1;
+  sConfigOC.Pulse = 0;
+  sConfigOC.OCPolarity = TIM_OCPOLARITY_HIGH;
+  sConfigOC.OCFastMode = TIM_OCFAST_DISABLE;
+  sConfigOC.OCIdleState = TIM_OCIDLESTATE_RESET;
+  sConfigOC.OCNIdleState = TIM_OCNIDLESTATE_RESET;
+  if (HAL_TIM_PWM_ConfigChannel(&htim1, &sConfigOC, TIM_CHANNEL_4) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sBreakDeadTimeConfig.OffStateRunMode = TIM_OSSR_DISABLE;
+  sBreakDeadTimeConfig.OffStateIDLEMode = TIM_OSSI_DISABLE;
+  sBreakDeadTimeConfig.LockLevel = TIM_LOCKLEVEL_OFF;
+  sBreakDeadTimeConfig.DeadTime = 0;
+  sBreakDeadTimeConfig.BreakState = TIM_BREAK_DISABLE;
+  sBreakDeadTimeConfig.BreakPolarity = TIM_BREAKPOLARITY_HIGH;
+  sBreakDeadTimeConfig.AutomaticOutput = TIM_AUTOMATICOUTPUT_DISABLE;
+  if (HAL_TIMEx_ConfigBreakDeadTime(&htim1, &sBreakDeadTimeConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN TIM1_Init 2 */
+
+  /* USER CODE END TIM1_Init 2 */
+  HAL_TIM_MspPostInit(&htim1);
+}
+
+/**
  * @brief TIM2 Initialization Function
  * @param None
  * @retval None
@@ -294,6 +425,10 @@ static void MX_TIM2_Init(void)
   {
     Error_Handler();
   }
+  if (HAL_TIM_PWM_ConfigChannel(&htim2, &sConfigOC, TIM_CHANNEL_2) != HAL_OK)
+  {
+    Error_Handler();
+  }
   /* USER CODE BEGIN TIM2_Init 2 */
 
   /* USER CODE END TIM2_Init 2 */
@@ -319,9 +454,9 @@ static void MX_TIM4_Init(void)
 
   /* USER CODE END TIM4_Init 1 */
   htim4.Instance = TIM4;
-  htim4.Init.Prescaler = 0;
+  htim4.Init.Prescaler = 1439;
   htim4.Init.CounterMode = TIM_COUNTERMODE_UP;
-  htim4.Init.Period = 65535;
+  htim4.Init.Period = 999;
   htim4.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
   htim4.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
   if (HAL_TIM_PWM_Init(&htim4) != HAL_OK)
@@ -338,7 +473,11 @@ static void MX_TIM4_Init(void)
   sConfigOC.Pulse = 0;
   sConfigOC.OCPolarity = TIM_OCPOLARITY_HIGH;
   sConfigOC.OCFastMode = TIM_OCFAST_DISABLE;
-  if (HAL_TIM_PWM_ConfigChannel(&htim4, &sConfigOC, TIM_CHANNEL_4) != HAL_OK)
+  if (HAL_TIM_PWM_ConfigChannel(&htim4, &sConfigOC, TIM_CHANNEL_2) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if (HAL_TIM_PWM_ConfigChannel(&htim4, &sConfigOC, TIM_CHANNEL_3) != HAL_OK)
   {
     Error_Handler();
   }
@@ -401,10 +540,10 @@ static void MX_GPIO_Init(void)
   HAL_GPIO_WritePin(GPIOC, GPIO_PIN_13, GPIO_PIN_SET);
 
   /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(GPIOA, GPIO_PIN_3, GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(GPIOA, Trig_front_Pin | Echo_front_left_Pin | Echo_front_right_Pin | Echo_right_Pin | Trig_side_Pin, GPIO_PIN_RESET);
 
   /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(GPIOB, GPIO_PIN_11 | GPIO_PIN_5 | GPIO_PIN_6, GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(GPIOB, STBY_Pin | back_A01_Pin | back_A02_Pin | back_B01_Pin | back_B02_Pin | front_B01_Pin | front_B02_Pin | front_A01_Pin | front_A02_Pin, GPIO_PIN_RESET);
 
   /*Configure GPIO pin : PC13 */
   GPIO_InitStruct.Pin = GPIO_PIN_13;
@@ -413,21 +552,24 @@ static void MX_GPIO_Init(void)
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
   HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
 
-  /*Configure GPIO pin : PA2 */
-  GPIO_InitStruct.Pin = GPIO_PIN_2;
+  /*Configure GPIO pin : Echo_left_Pin */
+  GPIO_InitStruct.Pin = Echo_left_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
-  HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+  HAL_GPIO_Init(Echo_left_GPIO_Port, &GPIO_InitStruct);
 
-  /*Configure GPIO pin : PA3 */
-  GPIO_InitStruct.Pin = GPIO_PIN_3;
+  /*Configure GPIO pins : Trig_front_Pin Echo_front_left_Pin Echo_front_right_Pin Echo_right_Pin
+                           Trig_side_Pin */
+  GPIO_InitStruct.Pin = Trig_front_Pin | Echo_front_left_Pin | Echo_front_right_Pin | Echo_right_Pin | Trig_side_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
   HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
 
-  /*Configure GPIO pins : PB11 PB5 PB6 */
-  GPIO_InitStruct.Pin = GPIO_PIN_11 | GPIO_PIN_5 | GPIO_PIN_6;
+  /*Configure GPIO pins : STBY_Pin back_A01_Pin back_A02_Pin back_B01_Pin
+                           back_B02_Pin front_B01_Pin front_B02_Pin front_A01_Pin
+                           front_A02_Pin */
+  GPIO_InitStruct.Pin = STBY_Pin | back_A01_Pin | back_A02_Pin | back_B01_Pin | back_B02_Pin | front_B01_Pin | front_B02_Pin | front_A01_Pin | front_A02_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;

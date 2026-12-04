@@ -1,18 +1,18 @@
 {
     "configurations": [
         {
-            "name": "JGB37_520_test",
+            "name": "Main_program",
             "includePath": [
-                "e:\\STM_projects\\HAL\\JGB37_520_test\\Core\\Inc",
-                "e:\\STM_projects\\HAL\\JGB37_520_test\\Drivers\\STM32F1xx_HAL_Driver\\Inc",
-                "e:\\STM_projects\\HAL\\JGB37_520_test\\Drivers\\STM32F1xx_HAL_Driver\\Inc\\Legacy",
-                "e:\\STM_projects\\HAL\\JGB37_520_test\\Drivers\\CMSIS\\Device\\ST\\STM32F1xx\\Include",
-                "e:\\STM_projects\\HAL\\JGB37_520_test\\Drivers\\CMSIS\\Include",
+                "e:\\STM_projects\\HAL\\Main_program\\Core\\Inc",
+                "e:\\STM_projects\\HAL\\Main_program\\Drivers\\STM32F1xx_HAL_Driver\\Inc",
+                "e:\\STM_projects\\HAL\\Main_program\\Drivers\\STM32F1xx_HAL_Driver\\Inc\\Legacy",
+                "e:\\STM_projects\\HAL\\Main_program\\Drivers\\CMSIS\\Device\\ST\\STM32F1xx\\Include",
+                "e:\\STM_projects\\HAL\\Main_program\\Drivers\\CMSIS\\Include",
                 "D:\\Keil_v5\\ARM\\ARMCC\\include",
                 "D:\\Keil_v5\\ARM\\ARMCC\\include\\rw",
-                "e:\\STM_projects\\HAL\\JGB37_520_test\\MDK-ARM",
-                "e:\\STM_projects\\HAL\\JGB37_520_test\\Core\\Src",
-                "e:\\STM_projects\\HAL\\JGB37_520_test\\Drivers\\STM32F1xx_HAL_Driver\\Src"
+                "e:\\STM_projects\\HAL\\Main_program\\MDK-ARM",
+                "e:\\STM_projects\\HAL\\Main_program\\Core\\Src",
+                "e:\\STM_projects\\HAL\\Main_program\\Drivers\\STM32F1xx_HAL_Driver\\Src"
             ],
             "defines": [
                 "USE_HAL_DRIVER",
@@ -90,7 +90,12 @@
                 "__yield()=",
                 "__vfp_status(x,y)=0"
             ],
-            "intelliSenseMode": "${default}"
+            "compilerPath": "D:\\Keil_v5\\ARM\\ARMCLANG\\bin\\armclang.exe",
+            "compilerArgs": [
+                "--target=arm-arm-none-eabi",
+                "-mcpu=cortex-m3"
+            ],
+            "intelliSenseMode": "clang-arm"
         }
     ],
     "version": 4
